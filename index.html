@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>CineFlow · 影院经营台</title>
+<link rel="icon" href="data:,"><link rel="stylesheet" href="./style.css">
+<body>
+<header>
+<h1><svg width="38" height="36" viewBox="0 0 40 36"><path fill="#678eff" d="M8 4H39L32 32H1Z"/><path fill="#111722" d="M16 11L26 18L13 25Z"/><path stroke="#111722" stroke-width="2.5" stroke-dasharray="3 2" d="M10 7H37M4 29H31"/></svg>CineFlow</h1>
+<nav></nav><div class="tools"><button id="prev" aria-label="前一天">‹</button><input type="date" id="day" aria-label="营业日期"><button id="next" aria-label="后一天">›</button><button id="add" class="primary">＋ 新增场次</button></div></header><main><h2 hidden></h2>
+<div id="view">正在读取影院数据…</div>
+</main>
+<dialog><form id="form"></form></dialog><div id="toast" role="status"></div>
+<input type="file" accept=".csv" id="csv" hidden>
+<footer>网页体验版 · 示例数据仅保存在当前浏览器　<button class="link" onclick="resetDemo()">恢复示例</button></footer><script src="./demo.js"></script><script src="./app.js"></script></body></html>
