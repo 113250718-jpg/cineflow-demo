@@ -101,7 +101,7 @@ function analysisPanel(a,x){
 function showList(a,preview=false){
  return table('场次|影片|影厅|放映时间|票价|售票 / 容量|操作',a.map(s=>{
  const id=s[0],ready=s[6]>=0
- return `<tr><td>S${id}</td><td>${title(s)}</td><td>${hallName(s)}</td><td>${clock(s[4])} – ${clock(end(s))}</td><td>${money(s[5])}</td><td><span class="tag ${ready?'':'wait'}">${s.new?'预计新增':ready?s[6]+' / '+hall(s)[1]:'待登记'}</span></td><td>${preview?`<button class="link" onclick="detail(${id})">明细</button>`:`<button class="link" onclick="record(${id})">${ready?'更正':'登记'}</button>${ready?'':`<button class="link" onclick="edit(${id})">编辑</button><button class="link danger" onclick="removeShow(${id})">删除</button>`}`}</td></tr>`
+ return `<tr><td>S${id}</td><td>${title(s)}</td><td>${hallName(s)}</td><td>${clock(s[4])} – ${clock(end(s))}</td><td>${money(s[5])}</td><td><span class="tag ${ready?'':'wait'}">${s.new?'预计新增':ready?s[6]+' / '+hall(s)[1]:'待登记'}</span></td><td>${preview?`<button class="link" onclick="detail(${id})">明细</button>`:`<button class="link" onclick="record(${id})">${ready?'更正':'登记'}</button><button class="link" onclick="edit(${id})">编辑</button><button class="link danger" onclick="removeShow(${id})">删除</button>`}</td></tr>`
  }).join(''))
 }
 function search(){
@@ -109,7 +109,7 @@ function search(){
  $('#list').innerHTML=showList(a)
 }
 function manage(){
- return `<section><div class="row"><h3>放映场次</h3><div class="actions"><input value="${esc(keyword)}" placeholder="场次编号、影片或影厅" oninput="keyword=this.value;search()"><button onclick="pendingOnly=!pendingOnly;render()">${pendingOnly?'显示全部':'仅待登记'}</button><button class="primary" onclick="$('#csv').click()">导入 CSV</button></div></div><div id="list"></div><p class="note">已登记的场次仅可更正售票数。导入表头为 id,date,sold，文件可包含多个日期。</p></section>`
+ return `<section><div class="row"><h3>放映场次</h3><div class="actions"><input value="${esc(keyword)}" placeholder="场次编号、影片或影厅" oninput="keyword=this.value;search()"><button onclick="pendingOnly=!pendingOnly;render()">${pendingOnly?'显示全部':'仅待登记'}</button><button class="primary" onclick="$('#csv').click()">导入 CSV</button></div></div><div id="list"></div><p class="note">已登记场次可更正售票数，也可编辑或删除（删除会同步移除该场票房）。导入可用整行格式 id,film,hall,date,time,price,sold（id 填 0 新增、填编号修改），也兼容 id,date,sold；文件可包含多个日期。</p></section>`
 }
 const strategy=['收益优先','均衡排片','长片优先']
 function planner(a){
@@ -138,8 +138,32 @@ function reports(){
  }).join(''))}</section>`
 }
 function catalog(){
- const rows=obj=>Object.entries(obj).map(([id,values])=>'<tr><td>'+id+'</td>'+values.map(v=>'<td>'+esc(v)+'</td>').join('')+'</tr>').join('')
- return `<section><h3>影片资料</h3>${table('编号|片名|片长（分钟）|基准需求（人）',rows(db.films))}</section><section><h3>影厅资料</h3>${table('编号|影厅|容量（座）',rows(db.halls))}<p class="note">${window.demoAPI?'在线版使用示例资料，操作仅保存在当前浏览器。':'请使用控制台菜单 10 维护资料。'}</p></section>`
+ const filmRows=Object.entries(db.films).map(([id,v])=>`<tr><td>${id}</td><td>${esc(v[0])}</td><td>${v[1]}</td><td>${v[2]}</td><td><button class="link" onclick="filmEdit(${id})">编辑</button><button class="link danger" onclick="filmDel(${id})">删除</button></td></tr>`).join('')
+ const hallRows=Object.entries(db.halls).map(([id,v])=>`<tr><td>${id}</td><td>${esc(v[0])}</td><td>${v[1]}</td><td><button class="link" onclick="hallEdit(${id})">编辑</button><button class="link danger" onclick="hallDel(${id})">删除</button></td></tr>`).join('')
+ return `<section><div class="row"><h3>影片资料</h3><div class="actions"><button class="primary" onclick="filmEdit(0)">＋ 新增影片</button></div></div>${table('编号|片名|片长（分钟）|基准需求（人）|操作',filmRows)}</section>
+ <section><div class="row"><h3>影厅资料</h3><div class="actions"><button class="primary" onclick="hallEdit(0)">＋ 新增影厅</button></div></div>${table('编号|影厅|容量（座）|操作',hallRows)}<p class="note">影片或影厅已被场次引用时不能删除，请先调整相关场次；调低容量或改变片长时会校验已有场次。</p></section>`
+}
+function filmEdit(id){
+ const m=id?db.films[id]:['',120,35]
+ modal(id?'编辑影片':'新增影片',`<label>片名<input name="title" required maxlength="30" value="${esc(m[0])}"></label><label>片长（分钟）<input name="minutes" type="number" min="1" max="840" required value="${m[1]}"></label><label>基准需求（人）<input name="demand" type="number" min="1" max="1000" required value="${m[2]}"></label>`,async data=>{
+  const v=Object.fromEntries(data)
+  await save('film-save',[id,encodeURIComponent(v.title),v.minutes,v.demand].join(' '))
+ })
+}
+function hallEdit(id){
+ const m=id?db.halls[id]:['',60]
+ modal(id?'编辑影厅':'新增影厅',`<label>影厅名称<input name="name" required maxlength="30" value="${esc(m[0])}"></label><label>容量（座）<input name="capacity" type="number" min="1" max="400" required value="${m[1]}"></label>`,async data=>{
+  const v=Object.fromEntries(data)
+  await save('hall-save',[id,encodeURIComponent(v.name),v.capacity].join(' '))
+ })
+}
+function filmDel(id){
+ const m=db.films[id]
+ modal('删除影片？',`<p>${esc(m[0])}（${m[1]} 分钟）</p><small>已被场次引用时将被拒绝，需先调整或删除相关场次。</small>`,()=>save('film-delete',id))
+}
+function hallDel(id){
+ const m=db.halls[id]
+ modal('删除影厅？',`<p>${esc(m[0])} · ${m[1]} 座</p><small>已被场次引用时将被拒绝，需先调整或删除相关场次。</small>`,()=>save('hall-delete',id))
 }
 function today(){return db.shows.filter(s=>s[3]===day.value).sort((a,b)=>a[4]-b[4])}
 function render(){
@@ -166,22 +190,25 @@ function detail(id){
 function edit(id){
  const s=byId(id)||[0,0,0,day.value,600,45]
  const opts=(obj,val)=>Object.entries(obj).map(([i,v])=>`<option value="${i}" ${i==val?'selected':''}>${esc(v[0])} · #${i}</option>`).join('')
- modal(id?'编辑场次 S'+id:'新增场次',`<label>影片<select required name="film">${opts(db.films,s[1])}</select></label><label>影厅<select required name="hall">${opts(db.halls,s[2])}</select></label><label>放映日期<input name="date" required type="date" value="${s[3]}"></label><label>开场时间<input name="time" type="time" required min="10:00" value="${clock(s[4])}"></label><label>票价（元）<input name="price" type="number" min="1" max="999" required value="${s[5]}"></label>`,async data=>{
+ modal(id?'编辑场次 S'+id:'新增场次',`<label>影片<select required name="film">${opts(db.films,s[1])}</select></label><label>影厅<select required name="hall">${opts(db.halls,s[2])}</select></label><label>放映日期<input name="date" required type="date" value="${s[3]}"></label><label>开场时间<input name="time" type="time" required min="10:00" value="${clock(s[4])}"></label><label>票价（元）<input name="price" type="number" min="1" max="999" required value="${s[5]}"></label><label>售票数（留空为待登记，已登记可更正）<input name="sold" type="number" min="0" max="${hall(s)[1]}" value="${s[6]>=0?s[6]:''}"></label>`,async data=>{
  const v=Object.fromEntries(data),[h,m]=v.time.split(':').map(Number)
- await save('edit',[id,v.film,v.hall,v.date,60*h+m,v.price].join(' '))
+ await save('edit',[id,v.film,v.hall,v.date,60*h+m,v.price,v.sold??''].join(' '))
  day.value=v.date;go(1)
  })
 }
-function removeShow(id){modal('确认删除该场次？',info(byId(id)),()=>save('delete',id))}
+function removeShow(id){
+ const s=byId(id)
+ modal('确认删除该场次？',info(s)+(s[6]>=0?`<p class="danger">该场已登记 ${s[6]} 张，删除后对应票房与营业日报将一并移除，且不可恢复。</p>`:'<p class="note">该场尚未登记售票。</p>'),()=>save('delete',id))
+}
 function record(id){
  const s=byId(id)
- modal(s[6]>=0?'更正营业结果':'登记营业结果',info(s)+`<label>最终售票总数（最多 ${hall(s)[1]} 张）<input required type="number" name="qty" min="0" max="${hall(s)[1]}" value="${s[6]<0?'':s[6]}"></label><small>登记后将锁定场次安排，仍可更正售票数量。</small>`,data=>save('record',id+' '+data.get('qty')))
+ modal(s[6]>=0?'更正营业结果':'登记营业结果',info(s)+`<label>最终售票总数（最多 ${hall(s)[1]} 张）<input required type="number" name="qty" min="0" max="${hall(s)[1]}" value="${s[6]<0?'':s[6]}"></label><small>登记后仍可更正售票数，也可在场次列表编辑或删除。</small>`,data=>save('record',id+' '+data.get('qty')))
 }
 $('#csv').onchange=async e=>{
  const f=e.target.files[0];e.target.value='';if(!f)return
  if(f.size>900000)return notice('文件过大')
  const text=await f.text()
- modal('确认导入营业记录',`<pre>${esc(text)}</pre><small>重复、超容量或日期错误将取消整批导入。</small>`,()=>save('import','\n'+text))
+ modal('确认导入营业记录',`<pre>${esc(text)}</pre><small>任一行编号、时间、容量或日期错误将整批取消；已登记场次只能更正售票数。</small>`,()=>save('import','\n'+text))
 }
 window.onunhandledrejection=e=>notice(e.reason.message)
 api('state').then(data=>{
