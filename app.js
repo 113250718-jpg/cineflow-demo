@@ -190,7 +190,7 @@ function detail(id){
 function edit(id){
  const s=byId(id)||[0,0,0,day.value,600,45]
  const opts=(obj,val)=>Object.entries(obj).map(([i,v])=>`<option value="${i}" ${i==val?'selected':''}>${esc(v[0])} · #${i}</option>`).join('')
- modal(id?'编辑场次 S'+id:'新增场次',`<label>影片<select required name="film">${opts(db.films,s[1])}</select></label><label>影厅<select required name="hall">${opts(db.halls,s[2])}</select></label><label>放映日期<input name="date" required type="date" value="${s[3]}"></label><label>开场时间<input name="time" type="time" required min="10:00" value="${clock(s[4])}"></label><label>票价（元）<input name="price" type="number" min="1" max="999" required value="${s[5]}"></label><label>售票数（留空为待登记，已登记可更正）<input name="sold" type="number" min="0" max="${hall(s)[1]}" value="${s[6]>=0?s[6]:''}"></label>`,async data=>{
+ modal(id?'编辑场次 S'+id:'新增场次',`<label>影片<select required name="film">${opts(db.films,s[1])}</select></label><label>影厅<select required name="hall">${opts(db.halls,s[2])}</select></label><label>放映日期<input name="date" required type="date" value="${s[3]}"></label><label>开场时间<input name="time" type="time" required min="10:00" value="${clock(s[4])}"></label><label>票价（元）<input name="price" type="number" min="1" max="999" required value="${s[5]}"></label><label>售票数（留空为待登记，已登记可更正）<input name="sold" type="number" min="0" max="${db.halls[s[2]]?db.halls[s[2]][1]:40}" value="${s[6]>=0?s[6]:''}"></label>`,async data=>{
  const v=Object.fromEntries(data),[h,m]=v.time.split(':').map(Number)
  await save('edit',[id,v.film,v.hall,v.date,60*h+m,v.price,v.sold??''].join(' '))
  day.value=v.date;go(1)
