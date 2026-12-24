@@ -28,29 +28,125 @@ function validateAll(d){
  }
 }
 function nextId(obj){return Object.keys(obj).reduce((m,k)=>Math.max(m,+k),0)+1}
+function dayGap(a,b){
+ return Math.round((Date.parse(b+'T00:00:00Z')-Date.parse(a+'T00:00:00Z'))/86400000)
+}
+function filmDemand(data,fid,date){
+ const base=data.films[fid][2]
+ const hist=data.shows.filter(s=>s[1]===fid&&s[3]<date&&s[6]>=0)
+ if(hist.length<2)return base
+ let weightSum=0,soldSum=0
+ for(const s of hist){
+  const w=Math.pow(0.9,Math.max(0,dayGap(s[3],date)))
+  weightSum+=w
+  soldSum+=w*s[6]
+ }
+ return Math.floor((base+Math.floor(soldSum/weightSum))/2)
+}
+function estimateAudience(base,t,played,cap){
+ const prime=t>=1080&&t<1260?1.5:1
+ return Math.min(cap,Math.floor(base*prime/(1+0.25*played)))
+}
+function overlap(h,t,dur,oh,ot,odur){
+ return h===oh && t<ot+odur+15 && ot<t+dur+15
+}
 function generate(src,date,price,mode){
- const data=structuredClone(src),added=[]
- let income=0,viewers=0,seats=0,minutes=0
- for(const key in data.films){
-  const prev=data.shows.filter(s=>s[1]==key&&s[3]<date&&s[6]>=0)
-  if(prev.length>=2)data.films[key][2]=Math.floor((data.films[key][2]+Math.floor(sum(prev,s=>s[6])/prev.length))/2)
+ const data=structuredClone(src)
+ const OPEN=600,CLOSE=1440,STEP=15
+ const filmIds=Object.keys(data.films).map(Number)
+ const hallIds=Object.keys(data.halls).map(Number)
+ const fixed=data.shows.filter(s=>s[3]===date)
+ const baseDemand={},playedInit={}
+ for(const f of filmIds){
+  baseDemand[f]=filmDemand(data,f,date)
+  playedInit[f]=fixed.filter(s=>s[1]===f).length
  }
- for(let t=600;t<1440;t+=15)for(const h in data.halls){
-  let best,top=-Infinity,crowd
-  const cap=data.halls[h][1]
-  for(const f in data.films){
-   const [,dur,demand]=data.films[f],s=[data.next,+f,+h,date,t,price,-1]
-   if(t+dur>1440||collision(data,s))continue
-   const played=data.shows.filter(b=>b[3]===date&&b[1]==f).length
-   const n=Math.min(cap,Math.floor(demand*(t>=1080&&t<1260?6:4)/(4+played)))
-   const score=[n*price/(dur+15),-played+n*price/1e6,dur][mode]
-   if(score>top){best=s;top=score;crowd=n}
+ // 预计算不超时、且不与已有场次冲突的几何候选位。
+ const geometry=[]
+ for(const h of hallIds)for(let t=OPEN;t<CLOSE;t+=STEP)for(const f of filmIds){
+  const dur=data.films[f][1],cap=data.halls[h][1]
+  if(t+dur>CLOSE)continue
+  if(fixed.some(s=>overlap(h,t,dur,s[2],s[4],data.films[s[1]][1])))continue
+  geometry.push({f,h,t,dur,cap})
+ }
+ const clashPlaced=(g,placed,self=-1)=>placed.some((q,i)=>i!==self&&overlap(g.h,g.t,g.dur,q.h,q.t,q.dur))
+ const scoreOf=(g,played)=>{
+  const aud=estimateAudience(baseDemand[g.f],g.t,played,g.cap)
+  if(mode===1)return -played+aud*price/1e6
+  if(mode===2)return g.dur
+  return aud*price/(g.dur+15)
+ }
+ const fill=(placed)=>{
+  let added=0
+  for(;;){
+   let best=null,bestScore=-Infinity,bestAud=0,bestPlayed=0
+   for(const g of geometry){
+    if(clashPlaced(g,placed))continue
+    const played=playedInit[g.f]+placed.filter(q=>q.f===g.f).length
+    const aud=estimateAudience(baseDemand[g.f],g.t,played,g.cap)
+    const score=scoreOf(g,played)
+    if(score>bestScore+1e-9){
+     bestScore=score;bestAud=aud;bestPlayed=played
+     best={...g,aud}
+    }
+   }
+   if(!best)break
+   placed.push(best);added++
   }
-  if(!best)continue
-  data.next++;data.shows.push(best);added.push(best)
-  viewers+=crowd;income+=crowd*price;minutes+=data.films[best[1]][1];seats+=cap
+  return added
  }
- return {income,viewers,seats,minutes,added}
+ const placed=[]
+ fill(placed)
+ // 局部整理：在不改变影片组合的前提下平移场次填空档，再补排新释放出的档期。
+ const evaluate=()=>{
+  const count={...playedInit}
+  let viewers=0,seats=0,minutes=0
+  const ordered=[...placed].sort((a,b)=>a.t-b.t||a.h-b.h||a.f-b.f)
+  for(const p of ordered){
+   const played=count[p.f]||0
+   p.aud=estimateAudience(baseDemand[p.f],p.t,played,p.cap)
+   count[p.f]=played+1
+   viewers+=p.aud;seats+=p.cap;minutes+=p.dur
+  }
+  return {viewers,seats,minutes}
+ }
+ let metrics=evaluate()
+ for(let pass=0;pass<12;pass++){
+  let moved=false
+  for(let i=0;i<placed.length;i++){
+   const cur=placed[i]
+   let candidate=null,candidateMetrics=metrics
+   for(const g of geometry.filter(x=>x.f===cur.f)){
+    if(g.t>=cur.t)continue
+    if(fixed.some(s=>overlap(g.h,g.t,g.dur,s[2],s[4],data.films[s[1]][1])))continue
+    if(clashPlaced(g,placed,i))continue
+    const saved=placed[i]
+    placed[i]={...g}
+    const ev=evaluate()
+    placed[i]=saved
+    if(ev.viewers>candidateMetrics.viewers||
+       (ev.viewers===candidateMetrics.viewers&&g.t<cur.t)){
+     candidateMetrics=ev;candidate={...g}
+    }
+   }
+   if(candidate){
+    placed[i]=candidate
+    metrics=evaluate()
+    moved=true
+   }
+  }
+  const extra=fill(placed)
+  if(extra){metrics=evaluate();moved=true}
+  if(!moved)break
+ }
+ const added=placed.map((p,i)=>[data.next+i,p.f,p.h,date,p.t,price,-1])
+ return {
+  income:metrics.viewers*price,
+  viewers:metrics.viewers,
+  seats:metrics.seats,
+  minutes:metrics.minutes,
+  added
+ }
 }
 window.demoAPI=body=>{
  const data=JSON.parse(localStorage.getItem(storageKey))||seed()
