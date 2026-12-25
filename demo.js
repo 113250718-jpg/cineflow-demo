@@ -35,17 +35,24 @@ function filmDemand(data,fid,date){
  const base=data.films[fid][2]
  const hist=data.shows.filter(s=>s[1]===fid&&s[3]<date&&s[6]>=0)
  if(hist.length<2)return base
+ const latest=hist.reduce((d,s)=>s[3]>d?s[3]:d,'')
  let weightSum=0,soldSum=0
  for(const s of hist){
-  const w=Math.pow(0.9,Math.max(0,dayGap(s[3],date)))
+  const w=Math.pow(0.9,dayGap(s[3],latest))
   weightSum+=w
   soldSum+=w*s[6]
  }
  return Math.floor((base+Math.floor(soldSum/weightSum))/2)
 }
-function estimateAudience(base,t,played,cap){
- const prime=t>=1080&&t<1260?1.5:1
- return Math.min(cap,Math.floor(base*prime/(1+0.25*played)))
+// 同一候选场次下比较整数票价。预计票房相同则优先接近基准价。
+function offers(base,t,played,cap,ref,fixedPrice=0){
+ const factor=t<720?0.7:t<1080?1:t<1260?1.5:0.8
+ const demand=base*factor/(1+0.25*played)
+ const prices=fixedPrice?[fixedPrice]:[...new Set([8,9,10,11,12].map(k=>Math.min(999,Math.round(ref*k/10))))]
+ return prices.map(ticket=>{
+  const aud=Math.min(cap,Math.max(0,Math.round(demand*(1-1.2*(ticket-ref)/ref))))
+  return {ticket,aud,revenue:ticket*aud}
+ }).sort((a,b)=>b.revenue-a.revenue||Math.abs(a.ticket-ref)-Math.abs(b.ticket-ref))
 }
 function overlap(h,t,dur,oh,ot,odur){
  return h===oh && t<ot+odur+15 && ot<t+dur+15
@@ -70,24 +77,19 @@ function generate(src,date,price,mode){
   geometry.push({f,h,t,dur,cap})
  }
  const clashPlaced=(g,placed,self=-1)=>placed.some((q,i)=>i!==self&&overlap(g.h,g.t,g.dur,q.h,q.t,q.dur))
- const scoreOf=(g,played)=>{
-  const aud=estimateAudience(baseDemand[g.f],g.t,played,g.cap)
-  if(mode===1)return -played+aud*price/1e6
-  if(mode===2)return g.dur
-  return aud*price/(g.dur+15)
- }
+ const quote=(g,n)=>offers(baseDemand[g.f],g.t,n,g.cap,data.films[g.f][3],price)
  const fill=(placed)=>{
   let added=0
   for(;;){
-   let best=null,bestScore=-Infinity,bestAud=0,bestPlayed=0
+   let best=null,bestScore=-Infinity
    for(const g of geometry){
     if(clashPlaced(g,placed))continue
     const played=playedInit[g.f]+placed.filter(q=>q.f===g.f).length
-    const aud=estimateAudience(baseDemand[g.f],g.t,played,g.cap)
-    const score=scoreOf(g,played)
+    const {revenue}=quote(g,played)[0]
+    const score=[revenue/(g.dur+15),-played+revenue/1e6,g.dur][mode]
     if(score>bestScore+1e-9){
-     bestScore=score;bestAud=aud;bestPlayed=played
-     best={...g,aud}
+     bestScore=score
+     best={...g}
     }
    }
    if(!best)break
@@ -100,15 +102,17 @@ function generate(src,date,price,mode){
  // 局部整理：在不改变影片组合的前提下平移场次填空档，再补排新释放出的档期。
  const evaluate=()=>{
   const count={...playedInit}
-  let viewers=0,seats=0,minutes=0
+  let income=0,viewers=0,seats=0,minutes=0
   const ordered=[...placed].sort((a,b)=>a.t-b.t||a.h-b.h||a.f-b.f)
   for(const p of ordered){
    const played=count[p.f]||0
-   p.aud=estimateAudience(baseDemand[p.f],p.t,played,p.cap)
+   p.options=quote(p,played)
+   Object.assign(p,p.options[0])
+   income+=p.revenue
    count[p.f]=played+1
    viewers+=p.aud;seats+=p.cap;minutes+=p.dur
   }
-  return {viewers,seats,minutes}
+  return {viewers,seats,minutes,income}
  }
  let metrics=evaluate()
  for(let pass=0;pass<12;pass++){
@@ -124,8 +128,8 @@ function generate(src,date,price,mode){
     placed[i]={...g}
     const ev=evaluate()
     placed[i]=saved
-    if(ev.viewers>candidateMetrics.viewers||
-       (ev.viewers===candidateMetrics.viewers&&g.t<cur.t)){
+    if(ev.income>candidateMetrics.income||
+       (ev.income===candidateMetrics.income&&g.t<cur.t)){
      candidateMetrics=ev;candidate={...g}
     }
    }
@@ -139,9 +143,11 @@ function generate(src,date,price,mode){
   if(extra){metrics=evaluate();moved=true}
   if(!moved)break
  }
- const added=placed.map((p,i)=>[data.next+i,p.f,p.h,date,p.t,price,-1])
+ placed.sort((a,b)=>a.t-b.t||a.h-b.h)
+ metrics=evaluate()
+ const added=placed.map((p,i)=>[data.next+i,p.f,p.h,date,p.t,p.ticket,-1])
  return {
-  income:metrics.viewers*price,
+  options:placed.map(p=>p.options),income:metrics.income,
   viewers:metrics.viewers,
   seats:metrics.seats,
   minutes:metrics.minutes,
@@ -150,6 +156,10 @@ function generate(src,date,price,mode){
 }
 window.demoAPI=body=>{
  const data=JSON.parse(localStorage.getItem(storageKey))||seed()
+ for(const m of Object.values(data.films)){
+  m[3]??=({'流浪地球2':49,'飞驰人生2':39,'星际穿越':45})[m[0]] 
+  if(!whole(m[3],1,999))m[3]=45
+ }
  const [op,v,...args]=body.trim().split(/\s+/)
  if(op==='state')return data
  ensure(+v===data.rev,'数据变化，请刷新后操作')
@@ -160,12 +170,17 @@ window.demoAPI=body=>{
  }
  if(op==='preview'||op==='apply'){
   const [date,price,mode]=args
-  ensure(validDay(date)&&whole(price,1,999),'请检查日期和票价')
+  ensure(validDay(date)&&whole(price,0,999),'请检查日期和票价')
   if(op==='preview')return [0,1,2].map(i=>generate(data,date,+price,i))
   ensure(whole(mode,0,2),'请选择方案')
   const plan=generate(data,date,+price,+mode)
   ensure(plan.added.length,'无可用时间')
-  data.shows.push(...plan.added);data.next+=plan.added.length
+  if(args[3]){
+   const tickets=args[3].split(',')
+   ensure(tickets.length===plan.added.length&&tickets.every(x=>whole(x,1,999)),'票价无效，请重新生成方案')
+   plan.added.forEach((s,i)=>s[5]=+tickets[i])
+  }
+  data.shows.push(...plan.added);validateAll(data);data.next+=plan.added.length
  }else if(op==='record')register(get(args[0]),args[1])
  else if(op==='import'){
   const [head,...rows]=body.slice(body.indexOf('\n')+1).trim().split(/\r?\n/)
@@ -232,7 +247,9 @@ window.demoAPI=body=>{
    const dur=+aS,demand=+bS
    ensure(whole(aS,1,840)&&whole(bS,1,1000),'片长为 1 至 840 分钟，基准需求为 1 至 1000 人')
    const fid=id||nextId(draft.films)
-   draft.films[fid]=[name,dur,demand]
+   const ref=args[4]??draft.films[fid]?.[3]??45
+   ensure(whole(ref,1,999),'基础票价须为 1 至 999 元的整数')
+   draft.films[fid]=[name,dur,demand,+ref]
   }else{
    const cap=+aS
    ensure(whole(aS,1,400),'容量为 1 至 400 座')

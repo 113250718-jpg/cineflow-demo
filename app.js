@@ -1,5 +1,5 @@
 const $=s=>document.querySelector(s), view=$('#view'),day=$('#day'),dlg=$('dialog'),form=$('#form')
-let db,page=0,plans=null,selected=0,price=45,timer,keyword='',pendingOnly=false
+let db,page=0,plans=null,selected=0,price=0,timer,keyword='',pendingOnly=false
 const names=['经营概览','场次管理','智能排片','营业日报','基础资料']
 const paths=['M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z','M3 5h18v16H3zM7 3v4m10-4v4M3 10h18M7 14h3m4 0h3','M14 2L4 14h7l-1 8 10-13h-7z','M3 3v18h18M8 16v-5m5 5V5m5 11V8','M3 4h18v16H3zM8 4v16M16 4v16M3 9h5m8 0h5M3 15h5m8 0h5']
 const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
@@ -112,22 +112,47 @@ function manage(){
  return `<section><div class="row"><h3>放映场次</h3><div class="actions"><input value="${esc(keyword)}" placeholder="场次编号、影片或影厅" oninput="keyword=this.value;search()"><button onclick="pendingOnly=!pendingOnly;render()">${pendingOnly?'显示全部':'仅待登记'}</button><button class="primary" onclick="$('#csv').click()">导入 CSV</button></div></div><div id="list"></div><p class="note">已登记场次可更正售票数，也可编辑或删除（删除会同步移除该场票房）。导入可用整行格式 id,film,hall,date,time,price,sold（id 填 0 新增、填编号修改），也兼容 id,date,sold；文件可包含多个日期。</p></section>`
 }
 const strategy=['收益优先','均衡排片','长片优先']
+function invalidatePlans(){
+ plans=null
+ $('#results').replaceChildren()
+}
+function quoteTable(p){
+ return table('影片|影厅|开场|基础价|排片票价|预计观众|预计票房',p.added.map((s,i)=>{
+  const list=p.options[i],q=list.find(x=>x.ticket===s[5])
+  const amount=price?money(s[5]):`<button class="link" onclick="changeTicket(${i})">${money(s[5])} · ${q===list[0]?'推荐':'手选'} ▾</button>`
+  return `<tr><td>${title(s)}</td><td>${hallName(s)}</td><td>${clock(s[4])}</td><td>${money(film(s)[3])}</td><td>${amount}</td><td>${q.aud} / ${hall(s)[1]}</td><td>${money(q.revenue)}</td></tr>`
+ }).join(''))
+}
+function changeTicket(i){
+ const p=plans[selected],s=p.added[i],list=p.options[i]
+ modal('选择票价',info(s)+list.map((q,j)=>`<button style="display:block;width:100%;margin:6px 0" type="button" class="${q.ticket===s[5]?'primary':''}" onclick="chooseTicket(${i},${j})">${money(q.ticket)} · ${q.aud} 人 · ${money(q.revenue)} ${j?'':'推荐'}</button>`).join(''))
+}
+function chooseTicket(i,j){
+ const p=plans[selected],s=p.added[i],list=p.options[i]
+ const prev=list.find(q=>q.ticket===s[5]),next=list[j]
+ p.income+=next.revenue-prev.revenue
+ p.viewers+=next.aud-prev.aud
+ s[5]=next.ticket
+ dlg.close()
+ render()
+}
 function planner(a){
  const p=plans?.[selected]
- return `<section><div class="row"><h3>比较排片方案</h3><div class="actions">统一票价（元）<input type="number" min="1" max="999" id="price" value="${price}" oninput="$('#results').hidden=true"><button class="primary" onclick="compare()">生成方案</button></div></div><p class="note">保留已有场次，清场间隔 15 分钟。预计收入只含新增场次，基于影片基准需求与历史登记数据估算。</p></section>
+ return `<section><div class="row"><h3>比较排片方案</h3><div class="actions"><select aria-label="定价模式" onchange="price=this.value==='auto'?0:45;plans=null;render()"><option value="auto">自动分时定价</option><option value="flat" ${price?'selected':''}>统一票价</option></select>${price?'<input aria-label="统一票价（元）" required type="number" min="1" max="999" id="price" value="'+price+'" oninput="invalidatePlans()">':''}<button class="primary" onclick="compare().catch(e=>notice(e.message))">生成方案</button></div></div><p class="note">${price?'新增场次使用同一票价，预测人数随票价调整。':'按影片基础价的 80% 至 120% 比较预计票房，点击推荐价可换档。'}已有场次不变，预估仅含新增场次。</p><details class="note"><summary style="cursor:pointer">定价与需求模型</summary><p>在基础资料中设置影片基础价。按开场时间估算需求，10–12 时 ×0.7，12–18 时 ×1，18–21 时 ×1.5，21 时后 ×0.8。历史售票越近权重越大，同片加场会分散需求。</p><p>票价每高于基础价 10%，预计人数减少基准时段需求的 12%，降价反向计算，人数受影厅容量限制。参数为教学模拟。场间预留 15 分钟。</p></details></section>
  <div id="results" style="display:grid;gap:18px;min-width:0">${!plans?timeline(a):!p.added.length?'<section>没有可用档期，请尝试其他日期。</section>':`<div class="choices">${plans.map((v,i)=>`<button class="choice ${i===selected?'active':''}" onclick="selected=${i};render()"><b>${strategy[i]}</b><strong>${money(v.income)}</strong><span>预计票房 · 新增 ${v.added.length} 场</span><small>预计上座率 ${pct(v.viewers,v.seats)} · ${v.minutes} 分钟</small></button>`).join('')}</div>
  ${timeline(a.concat(p.added),true)}
- <section><div class="row"><h3>${strategy[selected]} · 待追加</h3><button class="primary" onclick="applyPlan()">确认追加 ${p.added.length} 场</button></div>${showList(p.added,true)}</section>`}</div>`
+ <section><div class="row"><h3>${strategy[selected]} · 待追加</h3><button class="primary" onclick="applyPlan()">确认追加 ${p.added.length} 场</button></div>${quoteTable(p)}</section>`}</div>`
 }
 async function compare(){
- const el=$('#price');if(!el.value||!el.reportValidity())return
- price=+el.value;const date=day.value,rev=db.rev
+ const el=$('#price')
+ if(el&&!el.reportValidity())return
+ price=el?+el.value:0;const date=day.value,rev=db.rev
  const result=await api('preview '+rev+' '+date+' '+price)
- if(page!==2||date!==day.value||rev!==db.rev||price!==+el.value)return
+ if(page!==2||date!==day.value||rev!==db.rev||price!==+(el?.value||0))return
  plans=result;plans.forEach(p=>p.added.forEach(s=>s.new=true));selected=0;render()
 }
 function applyPlan(){
- const args=[day.value,price,selected].join(' ')
+ const args=[day.value,price,selected,plans[selected].added.map(s=>s[5]).join(',')].join(' ')
  modal('确认追加排片',`<p>${day.value} · ${strategy[selected]}，新增 ${plans[selected].added.length} 场，原场次不变。</p>`,()=>save('apply',args))
 }
 function reports(){
@@ -138,16 +163,16 @@ function reports(){
  }).join(''))}</section>`
 }
 function catalog(){
- const filmRows=Object.entries(db.films).map(([id,v])=>`<tr><td>${id}</td><td>${esc(v[0])}</td><td>${v[1]}</td><td>${v[2]}</td><td><button class="link" onclick="filmEdit(${id})">编辑</button><button class="link danger" onclick="filmDel(${id})">删除</button></td></tr>`).join('')
+ const filmRows=Object.entries(db.films).map(([id,v])=>`<tr><td>${id}</td><td>${esc(v[0])}</td><td>${v[1]}</td><td>${v[2]}</td><td>${money(v[3])}</td><td><button class="link" onclick="filmEdit(${id})">编辑</button><button class="link danger" onclick="filmDel(${id})">删除</button></td></tr>`).join('')
  const hallRows=Object.entries(db.halls).map(([id,v])=>`<tr><td>${id}</td><td>${esc(v[0])}</td><td>${v[1]}</td><td><button class="link" onclick="hallEdit(${id})">编辑</button><button class="link danger" onclick="hallDel(${id})">删除</button></td></tr>`).join('')
- return `<section><div class="row"><h3>影片资料</h3><div class="actions"><button class="primary" onclick="filmEdit(0)">＋ 新增影片</button></div></div>${table('编号|片名|片长（分钟）|基准需求（人）|操作',filmRows)}</section>
+ return `<section><div class="row"><h3>影片资料</h3><div class="actions"><button class="primary" onclick="filmEdit(0)">＋ 新增影片</button></div></div>${table('编号|片名|片长（分钟）|基准需求（人）|基础票价|操作',filmRows)}</section>
  <section><div class="row"><h3>影厅资料</h3><div class="actions"><button class="primary" onclick="hallEdit(0)">＋ 新增影厅</button></div></div>${table('编号|影厅|容量（座）|操作',hallRows)}<p class="note">影片或影厅已被场次引用时不能删除，请先调整相关场次；调低容量或改变片长时会校验已有场次。</p></section>`
 }
 function filmEdit(id){
- const m=id?db.films[id]:['',120,35]
- modal(id?'编辑影片':'新增影片',`<label>片名<input name="title" required maxlength="30" value="${esc(m[0])}"></label><label>片长（分钟）<input name="minutes" type="number" min="1" max="840" required value="${m[1]}"></label><label>基准需求（人）<input name="demand" type="number" min="1" max="1000" required value="${m[2]}"></label>`,async data=>{
+ const m=id?db.films[id]:['',120,35,45]
+ modal(id?'编辑影片':'新增影片',`<label>片名<input name="title" required maxlength="30" value="${esc(m[0])}"></label><label>片长（分钟）<input name="minutes" type="number" min="1" max="840" required value="${m[1]}"></label><label>基准需求（人）<input name="demand" type="number" min="1" max="1000" required value="${m[2]}"></label><label>基础票价（元）<input name="ref" type="number" min="1" max="999" required value="${m[3]}"></label>`,async data=>{
   const v=Object.fromEntries(data)
-  await save('film-save',[id,encodeURIComponent(v.title),v.minutes,v.demand].join(' '))
+  await save('film-save',[id,encodeURIComponent(v.title),v.minutes,v.demand,v.ref].join(' '))
  })
 }
 function hallEdit(id){
@@ -214,5 +239,3 @@ window.onunhandledrejection=e=>notice(e.reason.message)
 api('state').then(data=>{
  db=data;day.value=db.initial||db.shows.map(s=>s[3]).sort()[0]||new Date().toISOString().slice(0,10);render()
 }).catch(e=>view.textContent='读取失败，请检查本地程序。'+e.message)
-
-
